@@ -1,0 +1,261 @@
+================================================================================
+  OUTFIT RANDOMIZER — CODE GUIDE FOR PRESENTATION
+  (outfit_randomizer.nim)
+================================================================================
+
+This file explains the program in blocks and highlights areas of interest for
+a presentation. Line numbers refer to outfit_randomizer.nim.
+
+
+--------------------------------------------------------------------------------
+1. OVERVIEW
+--------------------------------------------------------------------------------
+
+The program:
+  • Stores outfit items in four categories: Jackets, Trousers, Shirts, Shoes.
+  • Saves/loads the wardrobe to/from a JSON file (wardrobe.json) so you don’t
+    retype items every run.
+  • Lets you randomize an outfit, view the wardrobe, and edit it (add, remove,
+    bulk replace).
+  • Uses a simple terminal menu and validated input.
+
+AREAS OF INTEREST: Persistent storage (JSON), 2D data model, menu-driven flow,
+and separation of “data + file I/O” vs “randomization” vs “UI”.
+
+
+--------------------------------------------------------------------------------
+2. IMPORTS AND CONSTANTS (Lines 1–13)
+--------------------------------------------------------------------------------
+
+  import std/strutils   — string splitting, trimming, parsing
+  import std/random     — rand(), randomize()
+  import std/sequtils   — mapIt, filterIt for sequences
+  import std/os         — file paths, getCurrentDir, fileExists
+  import std/json       — parseJson, JsonNode, read/write JSON
+  import std/terminal   — styled output (e.g. bright title)
+  import std/tables     — key-value lookup (category name → items)
+
+  const CategoryNames = ["Jackets", "Trousers", "Shirts", "Shoes"]
+
+  type WardrobeGrid = seq[seq[string]]
+
+The wardrobe is a 2D structure: one sequence per category, each category is a
+sequence of item strings. WardrobeGrid is a type alias for that.
+
+AREA OF INTEREST: Single source of truth for category names; adding a category
+means updating this constant and the code that uses it.
+
+
+--------------------------------------------------------------------------------
+3. USER INPUT HELPERS (Lines 17–39)
+--------------------------------------------------------------------------------
+
+  readLinePrompt(prompt)
+    Writes the prompt, flushes stdout, reads one line. Used everywhere we need
+    user input.
+
+  pause()
+    Asks user to “Press Enter to continue…” so output isn’t lost before the
+    next screen.
+
+  readChoice(prompt, minVal, maxVal)
+    Loops until the user enters an integer in [minVal, maxVal]. Catches
+    ValueError for non-numeric input. Used for all numbered menu choices.
+
+  readNonEmpty(prompt)
+    Loops until the user enters a non-empty (after strip) string. Used when
+    adding an item so we don’t store blanks.
+
+AREA OF INTEREST: Centralized input with validation and retry; keeps main and
+edit logic free of parsing details.
+
+
+--------------------------------------------------------------------------------
+4. DEFAULT GRID AND WARDROBE FILE PATH (Lines 41–52)
+--------------------------------------------------------------------------------
+
+  defaultGrid()
+    Returns an empty WardrobeGrid: one empty seq per category. Used at startup
+    when no file exists, on load error, and on “Reset wardrobe”.
+
+  wardrobePath()
+    Determines the JSON file path:
+      • If a command-line arg is --file=path or --file:path, uses that path.
+      • Otherwise uses wardrobe.json in the current directory (getCurrentDir).
+
+AREA OF INTEREST: One place that defines “where the data lives”; supports
+multiple wardrobes via --file=.
+
+
+--------------------------------------------------------------------------------
+5. PERSISTENCE: GRID ↔ JSON (Lines 54–108)
+--------------------------------------------------------------------------------
+
+  gridToJson(grid)
+    Builds a JsonNode: version = 1, and an array of categories. Each category
+    has "name" (string) and "items" (array of strings). Order follows
+    CategoryNames so the file is readable and stable.
+
+  jsonToGrid(node)
+    Converts JSON back to WardrobeGrid:
+      • Uses a Table to map category name → list of items.
+      • Iterates over CategoryNames and fills result from that table.
+      • Skips invalid/missing fields; empty or bad file yields default grid.
+
+  loadWardrobe(path)
+    If the file exists: read file → parse JSON → jsonToGrid. On any error,
+    prints a message and returns defaultGrid(). If file doesn’t exist, returns
+    defaultGrid().
+
+  saveWardrobe(path, grid)
+    Converts grid to JSON with pretty(), then writeFile. On error, prints
+    message (no crash).
+
+AREAS OF INTEREST:
+  • Version field in JSON allows future format changes.
+  • Defensive parsing: invalid/malformed JSON or structure doesn’t crash the app.
+  • Pretty-printed JSON so the file is human-editable.
+
+
+--------------------------------------------------------------------------------
+6. PARSING AND BULK IMPORT (Lines 109–120)
+--------------------------------------------------------------------------------
+
+  parseItemsCsv(line)
+    Splits the line by comma, trims each part, drops empty strings. Used for
+    “comma-separated” input when adding/replacing category items.
+
+  importWardrobeFromPrompts()
+    Builds a full WardrobeGrid by prompting once per category (e.g. “Jackets
+    (comma-separated):”). Each answer is parsed with parseItemsCsv. Used by
+    “Import/replace ALL categories”.
+
+AREA OF INTEREST: One CSV parser reused for both bulk import and “Replace
+category (bulk)” in the edit menu.
+
+
+--------------------------------------------------------------------------------
+7. RANDOMIZATION CORE (Lines 122–137)
+--------------------------------------------------------------------------------
+
+  randomIndices(grid)
+    For each category (each “row” of the grid), picks a random index in
+    0 .. len-1 if the category has items; otherwise 0 (so getOutfit can show
+    “(none)”).
+
+  getOutfit(grid, indices)
+    For each category, takes the item at the given index. If the category is
+    empty, returns "(none)" for that slot. Uses min(idx, len-1) for safety.
+
+AREA OF INTEREST: Randomization is pure logic on the grid; no I/O. Easy to
+test and reuse (e.g. “reroll” would just call these again).
+
+
+--------------------------------------------------------------------------------
+8. DISPLAY AND CATEGORY PICKER (Lines 139–157)
+--------------------------------------------------------------------------------
+
+  showWardrobe(grid)
+    Prints each category with 1-based indices and items (or “(empty)”). Used in
+    main menu “View wardrobe” and inside the edit menu “View wardrobe”.
+
+  pickCategory()
+    Lists categories with numbers 1..N, then uses readChoice to get a valid
+    number and returns the 0-based index. Used by all edit actions that need
+    a single category.
+
+AREA OF INTEREST: 1-based indices shown to the user; 0-based used internally—
+pickCategory converts once at the boundary.
+
+
+--------------------------------------------------------------------------------
+9. EDIT WARDROBE SUBMENU (Lines 159–200)
+--------------------------------------------------------------------------------
+
+  editWardrobe(path, grid)
+    Takes the path and a mutable grid. Loop:
+      1) Add item   — pick category, read non-empty item, append, save.
+      2) Remove item — pick category, list items with numbers, read choice,
+                      delete at index, save.
+      3) Replace category (bulk) — pick category, one comma-separated line,
+                                  parseItemsCsv, replace whole category, save.
+      4) View wardrobe — showWardrobe + pause.
+      5) Back — break out of loop.
+
+Every change calls saveWardrobe(path, grid) so the file is always up to date.
+
+AREA OF INTEREST: Single edit loop; all edits go through the same save path,
+so we never have “dirty” state in memory without file sync.
+
+
+--------------------------------------------------------------------------------
+10. TITLE AND MAIN MENU (Lines 202–272)
+--------------------------------------------------------------------------------
+
+  printTitle()
+    Tries to print “=== Outfit Randomizer ===” in bright style (terminal
+    module). If that fails (e.g. redirected stdout), falls back to plain echo.
+
+  main()
+    • randomize() once at startup.
+    • path = wardrobePath(); grid = loadWardrobe(path).
+    • Main loop:
+        – Print title, show path, show menu (1–6).
+        – readChoice(1, 6).
+        1) Randomize: randomIndices + getOutfit, print outfit, list empty
+           categories if any, pause.
+        2) View: showWardrobe, pause.
+        3) Edit: editWardrobe(path, grid).
+        4) Import/replace all: confirm “YES”, then importWardrobeFromPrompts(),
+           save, pause.
+        5) Reset: confirm “RESET”, defaultGrid(), save, pause.
+        6) Exit: break.
+
+AREAS OF INTEREST:
+  • Destructive actions (import all, reset) require typed confirmation (YES,
+    RESET) to avoid accidents.
+  • Wardrobe file path is shown so the user knows where data is stored.
+  • Empty categories are reported after “Randomize” so the user knows what to
+    fill in.
+
+
+--------------------------------------------------------------------------------
+11. ENTRY POINT (Lines 274–276)
+--------------------------------------------------------------------------------
+
+  when isMainModule:
+    main()
+
+Runs main() only when the file is executed as the main program (not when
+imported as a module). Standard Nim idiom.
+
+AREA OF INTEREST: Keeps the module runnable and optionally importable for
+tests or reuse.
+
+
+--------------------------------------------------------------------------------
+12. SUMMARY — BLOCKS AND RESPONSIBILITIES
+--------------------------------------------------------------------------------
+
+  Block                  | Responsibility
+  -----------------------|----------------------------------------------
+  Imports & constants    | Dependencies and category names
+  Input helpers          | Prompts, validation, pause
+  Path & default         | Where to load/save, empty state
+  gridToJson/jsonToGrid  | Serialization format (versioned, defensive)
+  load/save              | File I/O and error handling
+  parseItemsCsv/import   | Comma-separated input and bulk import
+  randomIndices/getOutfit| Randomization logic
+  showWardrobe/pickCategory | Display and category selection
+  editWardrobe           | Add/remove/replace and auto-save
+  printTitle/main        | Menu loop and high-level flow
+  when isMainModule      | Entry point
+
+Good presentation flow: start with “what it does” (overview), then “data
+model” (grid + JSON), then “how we persist” (load/save), then “how we
+randomize” (indices + getOutfit), then “how the user drives it” (main menu +
+edit submenu).
+
+================================================================================
+  END OF CODE GUIDE
+================================================================================

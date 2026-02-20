@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "name": "Jackets",
+      "items": [
+        "blue",
+        "leather",
+        "ash",
+        "hoodie"
+      ]
+    },
+    {
+      "name": "Trousers",
+      "items": [
+        "tuner",
+        "race",
+        "offroad",
+        "lowered",
+        "buggy"
+      ]
+    },
+    {
+      "name": "Shirts",
+      "items": [
+        "givenci",
+        "luis",
+        "prada",
+        "vlone",
+        "white",
+        "black",
+        "orange"
+      ]
+    },
+    {
+      "name": "Shoes",
+      "items": [
+        "white j4s",
+        "blue j4s",
+        "green pandas",
+        "official",
+        "ndege"
+      ]
+    }
+  ]
+}
